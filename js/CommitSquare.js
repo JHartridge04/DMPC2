@@ -24,6 +24,7 @@ class CommitSquare {
     this.nextTeleport = this.teleportGap
 
     this.body = this.newBody()
+    this.captured = false
 
     // one decoy per search
     this.decoys = []
@@ -89,7 +90,7 @@ class CommitSquare {
   }
 
   isDone() {
-    return this.age >= this.endTime
+    return this.captured || this.age >= this.endTime
   }
 
   display() {
@@ -107,5 +108,28 @@ class CommitSquare {
 
     fill(64, 196, 99, 255 * fade)
     rect(this.body.x, this.body.y, boxSize, boxSize, 4)
+  }
+
+  capture(px, py) {
+    if (this.gaveUp) {
+      return false
+    }
+    if (this.isInside(this.body, px, py)) {
+      this.captured = true
+      return true
+    }
+    return false
+  }
+
+  hitDecoy(px, py) {
+    for (let decoy of this.decoys) {
+      if (this.isInside(decoy, px, py)) {
+        return true
+      }
+    }
+    return false
+  }
+  isInside(body, px, py) {
+    return px > body.x && px < body.x + boxSize && py > body.y && py < body.y + boxSize
   }
 }
