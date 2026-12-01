@@ -1,5 +1,5 @@
 // pixels per second for each energy level
-const ENERGY_SPEEDS = { low: 150, medium: 260, high: 480 }
+const ENERGY_SPEEDS = { low: 250, medium: 400, high: 580 }
 
 const MIN_TELEPORT_GAP = 0.5
 

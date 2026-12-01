@@ -4,7 +4,10 @@ let titleFont
 let playerData
 let captured = []
 
-// which square's panel is open on the reveal screen, -1 for none
+let dataCenterSound
+let sparkleSound
+
+// which square's panel is open on the end screens, -1 for none
 let selected = -1
 
 let boxSize = 40
@@ -18,7 +21,7 @@ let playTop = 110
 // pause between rounds
 let roundPause = 0.8
 
-// intro -> playing -> score -> reveal -> player
+// intro -> playing -> score -> collected -> full
 let state = 'intro'
 let roundNum = 0
 let current
@@ -29,6 +32,25 @@ let score = 0
 let scoreBuffer = 2000
 let scoreShownAt = 0
 
+// "click faster" never flashes more than 3 times a second
+let flashMinGap = 1 / 3
+// flashes not shown yet, carried over when a round ends too soon
+let flashesOwed = 0
+let flashGap = 0
+// counts down to the next flash starting
+let nextFlashIn = 0
+// counts down while the current flash is on screen
+let flashOnLeft = 0
+
+// shown on the last screen
+let artistStatement =
+  'Every square is a commit from a real team project. Git recorded the lines and files. ' +
+  'The hours, attempts, searches, energy and the times we gave up were never tracked, so I logged mine ' +
+  'afterwards as estimates and asked my teammates to do the same. The commits credited to Claude and ' +
+  'Copilot still had a person spending hours behind them. As the finished product becomes all that ' +
+  'matters, the human effort that made it is what gets lost. You just felt that: your score kept one ' +
+  'number and threw the rest away.'
+
 
 async function setup() {
   table = await loadTable('js/commits.csv', ',', 'header')
@@ -36,6 +58,8 @@ async function setup() {
   canvas = createCanvas(windowWidth, windowHeight)
   titleFont = await loadFont('tools/Blacklisted.ttf')
 
+  dataCenterSound = await loadSound('tools/468355__gustavonishida__data_center.wav')
+  sparkleSound = await loadSound('tools/880771__qvantor__sparkle-burst.wav')
 }
 
 function draw() {
@@ -51,10 +75,10 @@ function draw() {
     drawPlaying()
   } else if (state == 'score') {
     drawScore()
-  } else if (state == 'reveal') {
-    drawReveal()
-  } else if (state == 'player') {
-    drawPlayerReveal()
+  } else if (state == 'collected') {
+    drawCollected()
+  } else if (state == 'full') {
+    drawFull()
   }
 }
 
@@ -63,7 +87,7 @@ function mousePressed() {
     startGame()
   } else if (state == 'score') {
     if (millis() - scoreShownAt > scoreBuffer) {
-      state = 'reveal'
+      state = 'collected'
     }
   } else if (state == 'playing') {
     playerData.clicks++
@@ -74,22 +98,24 @@ function mousePressed() {
       captured[roundNum] = true
       score++
       playerData.reactionTimes.push(current.age)
+      sparkleSound.play()
     } else if (current.hitDecoy(mouseX, mouseY)) {
       playerData.decoyClicks++
     } else {
       playerData.misses++
     }
-  } else if (state == 'reveal') {
-    if (overButton()) {
-      selected = -1
-      state = 'player'
+  } else if (state == 'collected' || state == 'full') {
+    // an open panel can cover the button, so a click then only
+    // switches or closes the panel
+    if (selected < 0 && overButton()) {
+      if (state == 'collected') {
+        state = 'full'
+      } else {
+        state = 'intro'
+      }
     } else {
       // clicking a square opens it, clicking anywhere else closes it
       selected = squareAt(mouseX, mouseY)
-    }
-  } else if (state == 'player') {
-    if (overButton()) {
-      state = 'intro'
     }
   }
 }
@@ -100,9 +126,30 @@ function startGame() {
   selected = -1
   roundNum = 0
   score = 0
+  flashesOwed = 0
+  startRound()
+  state = 'playing'
+
+  // browsers only allow sound after a click, and this runs from one
+  userStartAudio()
+  // loop() only turns looping on, play() starts it
+  dataCenterSound.loop()
+  dataCenterSound.play()
+}
+
+function startRound() {
   current = new CommitSquare(roundNum)
   pauseLeft = roundPause
-  state = 'playing'
+
+  // one more flash for every two rounds, added to any left over,
+  // then spread evenly across this round
+  flashesOwed += floor((roundNum + 1) / 2)
+  if (flashesOwed > 0) {
+    flashGap = max(flashMinGap, current.endTime / flashesOwed)
+  }
+  // the first flash starts as soon as the square appears
+  nextFlashIn = 0
+  flashOnLeft = 0
 }
 
 function drawIntro() {
@@ -130,16 +177,28 @@ function drawPlaying() {
     pauseLeft -= frame
   } else {
     current.update(frame)
+
+    // a flash counts as shown as soon as it starts,
+    // and stays on for the first half of its gap
+    // none start on the frame the round ends, or they'd never be seen
+    nextFlashIn -= frame
+    flashOnLeft -= frame
+    if (flashesOwed > 0 && nextFlashIn <= 0 && !current.isDone()) {
+      flashesOwed--
+      flashOnLeft = flashGap / 2
+      nextFlashIn += flashGap
+    }
+
     if (current.isDone()) {
       roundNum++
       if (roundNum >= table.getRowCount()) {
         state = 'score'
         scoreShownAt = millis()
         playerData.timePlayed = (millis() - playerData.startTime) / 1000
+        dataCenterSound.stop()
         return
       }
-      current = new CommitSquare(roundNum)
-      pauseLeft = roundPause
+      startRound()
     }
   }
 
@@ -155,8 +214,19 @@ function drawPlaying() {
   text((roundNum + 1) + ' of ' + table.getRowCount(), startX, 55)
 
   if (pauseLeft <= 0) {
+    // drawn before the squares
+    if (clickFasterVisible()) {
+      fill(200, 60, 60)
+      textSize(min(72, width / 10))
+      textAlign(CENTER, CENTER)
+      text('Click faster', width / 2, height / 2)
+    }
     current.display()
   }
+}
+
+function clickFasterVisible() {
+  return flashOnLeft > 0
 }
 
 function drawScore() {
@@ -173,71 +243,13 @@ function drawScore() {
   }
 }
 
-function drawReveal() {
+// first end screen: what the player collected, and what was collected about them
+function drawCollected() {
   noStroke()
   fill(30)
   textSize(28)
   textAlign(LEFT, TOP)
-  text(table.getRowCount() + ' contributions', startX, 50)
-  fill(120)
-  textSize(14)
-  text('You collected ' + score + '. Click a square to see what was lost.', startX, 90)
-
-  let hovered = squareAt(mouseX, mouseY)
-
-  // the hidden effort, only visible on commits that were collected
-  // drawn first so the circles sit behind every square
-  noStroke()
-  for (let i = 0; i < table.getRowCount(); i++) {
-    if (captured[i]) {
-      let pos = squarePos(i)
-      // starts at the square's size so even short commits show a ring,
-      // sqrt makes the circle's area grow with the hours
-      let ghostSize = map(sqrt(table.getNum(i, 'hours_worked')), 0, sqrt(30), boxSize, gap * 2)
-      if (i == hovered || i == selected) {
-        fill(200, 60, 60, 90)
-      } else {
-        fill(200, 60, 60, 18)
-      }
-      circle(pos.x + boxSize / 2, pos.y + boxSize / 2, ghostSize)
-    }
-  }
-
-  // collected commits stay green, missed ones turn grey
-  for (let i = 0; i < table.getRowCount(); i++) {
-    let pos = squarePos(i)
-    if (i == hovered || i == selected) {
-      stroke(30)
-    } else {
-      noStroke()
-    }
-    if (captured[i]) {
-      fill(64, 196, 99)
-    } else {
-      fill(200)
-    }
-    rect(pos.x, pos.y, boxSize, boxSize, 4)
-  }
-
-  if (hovered >= 0) {
-    cursor(HAND)
-  }
-
-  drawCallouts()
-  drawButton('See what was recorded about you')
-
-  if (selected >= 0) {
-    drawDetails(selected)
-  }
-}
-
-// the same treatment as a commit, but for the person playing
-function drawPlayerReveal() {
-  noStroke()
-  fill(30)
-  textSize(28)
-  textAlign(LEFT, TOP)
-  text('1 player', startX, 50)
+  text('You collected ' + score, startX, 50)
   fill(120)
   textSize(14)
   text('While you collected data, we were watching you.', startX, 90)
@@ -283,13 +295,97 @@ function drawPlayerReveal() {
   for (let j = 0; j < lines.length; j++) {
     text(lines[j], startX, 160 + j * lineHeight)
   }
+  
 
-  text('Only your score was shown.', startX, 160 + (lines.length + 1) * lineHeight)
+  // the collected squares sit in the right half
+  let grid = currentGrid()
+  textSize(13)
+  fill(120)
+  if (grid.list.length > 0) {
+    text('Click a square to see what was lost.', grid.x, 160)
+  } else {
+    text('You did not collect any squares.', grid.x, 160)
+  }
 
-  drawButton('Play again')
+  drawGrid()
+  drawButton('See the full dataset')
+
+  if (selected >= 0) {
+    drawDetails(selected)
+  }
 }
 
-// one button in the bottom left, shared by the last two screens
+// second end screen: every square, and the artist statement
+function drawFull() {
+  noStroke()
+  fill(30)
+  textSize(28)
+  textAlign(LEFT, TOP)
+  text(table.getRowCount() + ' contributions', startX, 50)
+  fill(120)
+  textSize(14)
+  text('The full dataset. Every square can be opened now.', startX, 90)
+
+  drawGrid()
+
+  let y = gridBottom() + 50
+  drawCallouts(y)
+
+  textFont('monospace')
+  textSize(14)
+  textAlign(LEFT, TOP)
+  fill(60)
+  // giving text() a width makes it wrap
+  text(artistStatement, startX, y + 65, width - startX * 2)
+
+  drawButton('Play again')
+
+  if (selected >= 0) {
+    drawDetails(selected)
+  }
+}
+
+// circles for the hidden effort, then the squares on top
+function drawGrid() {
+  let list = currentGrid().list
+  let hovered = squareAt(mouseX, mouseY)
+
+  // starts at the square's size so even short commits show a ring,
+  // sqrt makes the circle's area grow with the hours
+  noStroke()
+  for (let i of list) {
+    let pos = squarePos(i)
+    let ghostSize = map(sqrt(table.getNum(i, 'hours_worked')), 0, sqrt(30), boxSize, gap * 2)
+    if (i == hovered || i == selected) {
+      fill(200, 60, 60, 90)
+    } else {
+      fill(200, 60, 60, 18)
+    }
+    circle(pos.x + boxSize / 2, pos.y + boxSize / 2, ghostSize)
+  }
+
+  // collected commits are green, missed ones grey
+  for (let i of list) {
+    let pos = squarePos(i)
+    if (i == hovered || i == selected) {
+      stroke(30)
+    } else {
+      noStroke()
+    }
+    if (captured[i]) {
+      fill(64, 196, 99)
+    } else {
+      fill(200)
+    }
+    rect(pos.x, pos.y, boxSize, boxSize, 4)
+  }
+
+  if (hovered >= 0) {
+    cursor(HAND)
+  }
+}
+
+// one button in the bottom left, shared by both end screens
 function buttonBounds() {
   return { x: startX, y: height - 80, w: 320, h: 44 }
 }
@@ -326,21 +422,44 @@ function drawButton(label) {
   text(label, b.x + b.w / 2, b.y + b.h / 2)
 }
 
+// which squares this screen shows, and the area its grid fills
+function currentGrid() {
+  let list = []
+  for (let i = 0; i < table.getRowCount(); i++) {
+    if (state == 'full' || captured[i]) {
+      list.push(i)
+    }
+  }
+  if (state == 'collected') {
+    return { list: list, x: width / 2, w: width / 2 - startX }
+  }
+  return { list: list, x: startX, w: width - startX * 2 }
+}
+
 // how many squares fit on one line before wrapping
-function perRow() {
-  return max(1, floor((width - startX * 2) / gap))
+function perRow(grid) {
+  return max(1, floor(grid.w / gap))
 }
 
 function squarePos(i) {
+  let grid = currentGrid()
+  let k = grid.list.indexOf(i)
   return {
-    x: startX + (i % perRow()) * gap,
-    y: startY + floor(i / perRow()) * gap * 2
+    x: grid.x + (k % perRow(grid)) * gap,
+    y: startY + floor(k / perRow(grid)) * gap * 2
   }
+}
+
+// the bottom edge of the last row of squares
+function gridBottom() {
+  let grid = currentGrid()
+  let rows = max(1, ceil(grid.list.length / perRow(grid)))
+  return startY + (rows - 1) * gap * 2 + boxSize
 }
 
 // index of the square under the point, or -1 if there isn't one
 function squareAt(px, py) {
-  for (let i = 0; i < table.getRowCount(); i++) {
+  for (let i of currentGrid().list) {
     let pos = squarePos(i)
     if (px > pos.x && px < pos.x + boxSize && py > pos.y && py < pos.y + boxSize) {
       return i
@@ -361,7 +480,7 @@ function isAI(author) {
 }
 
 // the two commits where lines of code and hours worked disagree the most
-function drawCallouts() {
+function drawCallouts(y) {
   let most = -1
   let least = -1
   let mostRate = 0
@@ -384,9 +503,6 @@ function drawCallouts() {
     }
   }
 
-  let rows = ceil(table.getRowCount() / perRow())
-  let y = startY + rows * gap * 2
-
   textFont('monospace')
   textSize(13)
   textAlign(LEFT, TOP)
@@ -394,8 +510,6 @@ function drawCallouts() {
   fill(120)
   text('Most code per hour:   ' + calloutLine(most), startX, y)
   text('Least code per hour:  ' + calloutLine(least), startX, y + 22)
-  fill(30)
-  text('Both were counted as 1 contribution.', startX, y + 50)
 }
 
 function calloutLine(i) {
@@ -411,15 +525,19 @@ function drawDetails(i) {
 
   let lines = [
     table.getString(i, 'date') + '  ' + table.getString(i, 'time'),
-    '"' + shorten(table.getString(i, 'message'), 42) + '"',
-    '',
-    '-- what git recorded --',
-    'counted as:     1 contribution',
-    'lines added:    +' + table.getString(i, 'lines_added'),
-    'lines deleted:  -' + table.getString(i, 'lines_deleted'),
-    'files changed:  ' + table.getString(i, 'files_changed'),
-    ''
+    '"' + shorten(table.getString(i, 'message'), 42) + '"'
   ]
+  if (!captured[i]) {
+    lines.push('(you did not collect this one)')
+  }
+
+  lines.push('')
+  lines.push('-- what git recorded --')
+  lines.push('counted as:     1 contribution')
+  lines.push('lines added:    +' + table.getString(i, 'lines_added'))
+  lines.push('lines deleted:  -' + table.getString(i, 'lines_deleted'))
+  lines.push('files changed:  ' + table.getString(i, 'files_changed'))
+  lines.push('')
 
   if (isAI(author)) {
     lines.push('credited to:    ' + author)
@@ -429,26 +547,20 @@ function drawDetails(i) {
 
   lines.push('')
   lines.push('-- what git left out --')
-
-  if (!captured[i]) {
-    // a missed commit only shows what the metrics show
-    lines.push('never collected')
+  if (isAI(author)) {
+    lines.push('human hours:    ' + table.getString(i, 'hours_worked'))
   } else {
-    if (isAI(author)) {
-      lines.push('human hours:    ' + table.getString(i, 'hours_worked'))
-    } else {
-      lines.push('hours worked:   ' + table.getString(i, 'hours_worked'))
-    }
-    lines.push('attempts:       ' + table.getString(i, 'attempts'))
-    lines.push('searches:       ' + table.getString(i, 'searches'))
-    lines.push('energy:         ' + table.getString(i, 'energy'))
-    lines.push('gave up:        ' + table.getString(i, 'gave_up'))
+    lines.push('hours worked:   ' + table.getString(i, 'hours_worked'))
+  }
+  lines.push('attempts:       ' + table.getString(i, 'attempts'))
+  lines.push('searches:       ' + table.getString(i, 'searches'))
+  lines.push('energy:         ' + table.getString(i, 'energy'))
+  lines.push('gave up:        ' + table.getString(i, 'gave_up'))
 
-    let note = table.getString(i, 'note').trim()
-    if (note != '') {
-      lines.push('')
-      lines.push('note: ' + note)
-    }
+  let note = table.getString(i, 'note').trim()
+  if (note != '') {
+    lines.push('')
+    lines.push('note: ' + note)
   }
 
   let lineHeight = 20
