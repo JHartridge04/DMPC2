@@ -44,12 +44,12 @@ let flashOnLeft = 0
 
 // shown on the last screen
 let artistStatement =
-  'Every square is a commit from a real team project. Git recorded the lines and files. ' +
+  'Every square is a commit from my team project last semester. I used Gitlog to get the recorded data from the commits which only returned the lines and files. ' +
   'The hours, attempts, searches, energy and the times we gave up were never tracked, so I logged mine ' +
   'afterwards as estimates and asked my teammates to do the same. The commits credited to Claude and ' +
-  'Copilot still had a person spending hours behind them. As the finished product becomes all that ' +
-  'matters, the human effort that made it is what gets lost. You just felt that: your score kept one ' +
-  'number and threw the rest away.'
+  'Copilot still had a person spending time thinking through the additions behind them. As companies race to improve their efficiency and productivity, ' +
+  'the human effort that made it is what gets lost. You just experienced a small scale version of that while playing since your score kept one ' +
+  'number and threw the rest of the data away.'
 
 
 async function setup() {
