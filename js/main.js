@@ -32,7 +32,7 @@ let score = 0
 let scoreBuffer = 2000
 let scoreShownAt = 0
 
-// "click faster" never flashes more than 3 times a second
+// "click faster" flash cap
 let flashMinGap = 1 / 3
 // flashes not shown yet, carried over when a round ends too soon
 let flashesOwed = 0
@@ -42,7 +42,9 @@ let nextFlashIn = 0
 // counts down while the current flash is on screen
 let flashOnLeft = 0
 
-// shown on the last screen
+// lowest point of the end screen's content, so the button can sit below it
+let contentBottom = 0
+
 let artistStatement =
   'Every square is a commit from my team project last semester. I used Gitlog to get the recorded data from the commits which only returned the lines and files. ' +
   'The hours, attempts, searches, energy and the times we gave up were never tracked, so I logged mine ' +
@@ -63,10 +65,14 @@ async function setup() {
 }
 
 function draw() {
+  // uses last frame's content height, since resizing clears the canvas
+  fitCanvas()
+  contentBottom = 0
+
   background(250)
-  // data text switches to monospace, so start each frame on the title font
+ 
   textFont(titleFont)
-  // screens switch to a hand when hovering something clickable
+
   cursor(ARROW)
 
   if (state == 'intro') {
@@ -114,7 +120,7 @@ function mousePressed() {
         state = 'intro'
       }
     } else {
-      // clicking a square opens it, clicking anywhere else closes it
+      
       selected = squareAt(mouseX, mouseY)
     }
   }
@@ -130,9 +136,9 @@ function startGame() {
   startRound()
   state = 'playing'
 
-  // browsers only allow sound after a click, and this runs from one
+
   userStartAudio()
-  // loop() only turns looping on, play() starts it
+ 
   dataCenterSound.loop()
   dataCenterSound.play()
 }
@@ -178,9 +184,7 @@ function drawPlaying() {
   } else {
     current.update(frame)
 
-    // a flash counts as shown as soon as it starts,
-    // and stays on for the first half of its gap
-    // none start on the frame the round ends, or they'd never be seen
+    // a flash counts as shown as soon as it starts
     nextFlashIn -= frame
     flashOnLeft -= frame
     if (flashesOwed > 0 && nextFlashIn <= 0 && !current.isDone()) {
@@ -295,7 +299,8 @@ function drawCollected() {
   for (let j = 0; j < lines.length; j++) {
     text(lines[j], startX, 160 + j * lineHeight)
   }
-  
+  contentBottom = max(160 + lines.length * lineHeight, gridBottom())
+
 
   // the collected squares sit in the right half
   let grid = currentGrid()
@@ -335,8 +340,14 @@ function drawFull() {
   textSize(14)
   textAlign(LEFT, TOP)
   fill(60)
-  // giving text() a width makes it wrap
-  text(artistStatement, startX, y + 65, width - startX * 2)
+
+  // wrapped by hand so we know how tall it ends up
+  let statementLines = wrapLines(artistStatement, width - startX * 2)
+  let lineHeight = 20
+  for (let j = 0; j < statementLines.length; j++) {
+    text(statementLines[j], startX, y + 65 + j * lineHeight)
+  }
+  contentBottom = y + 65 + statementLines.length * lineHeight
 
   drawButton('Play again')
 
@@ -385,9 +396,43 @@ function drawGrid() {
   }
 }
 
-// one button in the bottom left, shared by both end screens
+// one button in the bottom left, pushed below the content if it would overlap
 function buttonBounds() {
-  return { x: startX, y: height - 80, w: 320, h: 44 }
+  let y = max(windowHeight - 80, contentBottom + 30)
+  return { x: startX, y: y, w: 320, h: 44 }
+}
+
+// grows the canvas past the window when the button sits below the fold,
+// so the page scrolls instead of things overlapping
+function fitCanvas() {
+  let needed = windowHeight
+  if (contentBottom > 0) {
+    let b = buttonBounds()
+    needed = max(windowHeight, b.y + b.h + 36)
+  }
+  if (width != windowWidth || height != needed) {
+    resizeCanvas(windowWidth, needed)
+  }
+}
+
+// splits text into lines no wider than maxWidth, using the current font
+function wrapLines(str, maxWidth) {
+  let words = str.split(' ')
+  let lines = []
+  let line = ''
+  for (let w of words) {
+    let attempt = line == '' ? w : line + ' ' + w
+    if (line != '' && textWidth(attempt) > maxWidth) {
+      lines.push(line)
+      line = w
+    } else {
+      line = attempt
+    }
+  }
+  if (line != '') {
+    lines.push(line)
+  }
+  return lines
 }
 
 function overButton() {
@@ -422,7 +467,7 @@ function drawButton(label) {
   text(label, b.x + b.w / 2, b.y + b.h / 2)
 }
 
-// which squares this screen shows, and the area its grid fills
+// which squares this screen shows
 function currentGrid() {
   let list = []
   for (let i = 0; i < table.getRowCount(); i++) {
